@@ -1,17 +1,31 @@
 # video-intel
 
-Turn a video link from **YouTube, Instagram, X/Twitter, TikTok** (or any single-video [yt-dlp](https://github.com/yt-dlp/yt-dlp) site) into a timestamped transcript, frame images, and a fact-checked HTML report.
+Turn a video link from **YouTube, Instagram, X/Twitter or TikTok** (or any single-video [yt-dlp](https://github.com/yt-dlp/yt-dlp) site) into a timestamped transcript, frame images and a fact-check report.
 
-- **Transcript:** platform captions first; when there are none, the audio is transcribed locally with [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) (`whisper-large-v3-turbo`, Apple Silicon). No API key, nothing leaves the machine.
-- **Frames:** scene-change keyframes so an agent can read on-screen text, slides, code and products (reels are often text-on-screen with music).
-- **Report:** a self-contained `report.html` + `report.md` rendered from an `analysis.json` that an agent writes: summary, key moments, fact-checked claims with sources, mentions, actions, tutorial steps, short-video hook analysis, cited sources, tone and sponsorship, plus multi-video comparison.
-- **Claude skill included:** [`skills/video-analysis`](skills/video-analysis/SKILL.md) tells an agent how to fetch, analyse with pluggable *lenses*, research claims on the web, and render the report.
+![A claim from a report: verdict, rating, timestamp, quote and the source it was checked against](docs/assets/report-claim.png)
 
-The split is deliberate: the CLI does the deterministic work (download, transcribe, validate, render) and is fully tested offline; the agent does the thinking (analysis, web research, verdicts).
+<sub>From a real run on the 19-second video [Me at the zoo](https://www.youtube.com/watch?v=jNQXAC9IVRw). The tool fetched the captions and rendered the page; an AI agent wrote the analysis.</sub>
+
+## How it works
+
+```mermaid
+flowchart TD
+    URL[Video link] --> Fetch["video-intel fetch<br/>captions, else local Whisper"]
+    Fetch --> Dir["Run directory<br/>transcript, metadata, frames"]
+    Dir --> Agent["Agent writes analysis.json<br/>and checks claims on the web"]
+    Agent --> Report["video-intel report<br/>validates and renders HTML + Markdown"]
+```
+
+The command-line tool does the deterministic work (download, transcribe, validate, render) and its tests run offline. The agent does the judgement: analysis, research and verdicts.
+
+- **Transcript:** platform captions first. Without them the audio is transcribed on your machine with [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) (`whisper-large-v3-turbo`, Apple Silicon), with no API key.
+- **Frames:** scene-change keyframes, so an agent can read slides, code and on-screen text.
+- **Report:** a single self-contained HTML file and a Markdown file.
+- **Claude skill included:** [`skills/video-analysis`](skills/video-analysis/SKILL.md).
 
 ## Install
 
-Requirements: Python 3.10+, `ffmpeg` on `PATH` (`brew install ffmpeg`), Apple Silicon for local transcription.
+Requirements: Python 3.11+, `ffmpeg` on `PATH` (`brew install ffmpeg`), Apple Silicon for local transcription.
 
 ```bash
 uv tool install --editable '.[asr]' --force     # from a checkout
@@ -49,6 +63,9 @@ Each URL prints exactly one line on stdout, `OK <url> -> <run_dir>` or `FAIL <ur
 
 ## Run directory
 
+<details>
+<summary>Files each run writes</summary>
+
 `fetch` publishes `YYYY-MM-DD-<platform>-<slug>/` under `--out`, `VIDEO_INTEL_OUT`, or `~/video-reports` (a numeric suffix on collisions; existing runs are never overwritten; failures leave nothing behind):
 
 | File | Content |
@@ -60,19 +77,30 @@ Each URL prints exactly one line on stdout, `OK <url> -> <run_dir>` or `FAIL <ur
 | `analysis.json` | written by the agent (schema below) |
 | `report.html`, `report.md` | written by `video-intel report` |
 
+</details>
+
 ## Options
+
+<details>
+<summary>All flags</summary>
 
 | Flag | Meaning |
 |---|---|
 | `--lang tr,en` | caption language preference (default: the video's original language) |
 | `--asr auto\|force\|never` | ASR fallback policy; `--asr-lang auto\|tr\|en`; `--keep-audio` |
-| `--frames`, `--max-frames N`, `--every S`, `--keep-video` | frame extraction (scene changes `> 0.3` plus an interval fallback, 24 frames by default) |
+| `--frames` | also extract frames: scene changes `> 0.3` plus an interval fallback, at most 24, spread over the whole video |
+| `--max-frames N`, `--every S`, `--keep-video` | on `video-intel frames RUN_DIR`: change the cap, the longest gap between frames, or keep the downloaded video |
 | `--start T --end T` | focus window (SS, MM:SS, HH:MM:SS); timestamps stay relative to the full video |
 | `--file urls.txt` | batch input |
 | `--cookies-from-browser SPEC` | opt-in browser cookies, yt-dlp syntax `BROWSER[+KEYRING][:PROFILE][::CONTAINER]`; off by default because a logged-in session can get the account restricted |
 | `--out DIR` | output root |
 
+</details>
+
 ## Error codes
+
+<details>
+<summary>Error codes and next steps</summary>
 
 | Code | Meaning / next step |
 |---|---|
@@ -85,7 +113,12 @@ Each URL prints exactly one line on stdout, `OK <url> -> <run_dir>` or `FAIL <ur
 
 Invalid cookie specs are usage errors (exit 2).
 
+</details>
+
 ## Analysis schema and reports
+
+<details>
+<summary>Schema, lenses and report features</summary>
 
 The agent writes `analysis.json` against [`analysis.schema.json`](video_intel/schema/analysis.schema.json) (comparisons: [`compare.schema.json`](video_intel/schema/compare.schema.json)):
 
@@ -113,6 +146,8 @@ Known lenses (`summary`, `moments`, `claims`, `mentions`, `actions`, `steps`, `h
 
 `report.html` is a single file: inline CSS/JS, no external requests (CSP `default-src 'none'`), light/dark, mobile-first at 390 px, sticky table of contents, a proportional verdict bar and five-dot truth meters, claim search and filters, copy-as-Markdown, print layout. The full transcript starts collapsed and can be searched. Frame images are embedded in the HTML as JPEG data URLs, in a lazy-loaded horizontal gallery. All text is escaped and links are restricted to http(s). Timestamps deep-link on YouTube; other platforms show plain times.
 
+</details>
+
 ## Claude skill
 
 [`skills/video-analysis`](skills/video-analysis) is the agent side: modes (direct answer, report, compare), error handling, lens selection, claim research rules, and [`evals/`](skills/video-analysis/evals) in the `claude plugin eval` layout. Install by copying or symlinking the folder into `~/.claude/skills/video-analysis` (and `~/.codex/skills/` for Codex). Add a lens by adding one `lenses/<name>.md` file.
@@ -122,14 +157,18 @@ The copy in this repo is synced from the maintainer's skills folder with `script
 ## Tests
 
 ```bash
-uv tool install --editable '.[asr,dev]' --force
-~/.local/share/uv/tools/video-intel/bin/python -m pytest -q
-python3 -m unittest discover -s tests -q      # stdlib subset
+python3.11 -m venv .venv && source .venv/bin/activate    # or any newer Python
+pip install -e '.[dev]' ruff
+ruff check .
+pytest -q
 ```
 
-All tests run offline; yt-dlp, ffmpeg and mlx-whisper are mocked.
+All tests run offline. yt-dlp and mlx-whisper are mocked; one frame test also runs the real `ffmpeg` on a generated clip and is skipped when `ffmpeg` is missing. CI runs the same checks on Python 3.11 and 3.12.
 
 ## Legacy command: `yt-captions-md`
+
+<details>
+<summary>The older captions-only command</summary>
 
 The original YouTube-captions-to-Markdown CLI still ships unchanged:
 
@@ -138,9 +177,14 @@ yt-captions-md --lang tr,en --timestamps --out ~/yt-transcripts "https://www.you
 yt-captions-md --file urls.txt
 ```
 
-Flags: `--lang`, `--timestamps`, `--out` (default `./output` or `YT_CAPTIONS_OUT`), `--file/-f`. Output: `OK URL -> path` / `FAIL URL: reason`, exit 1 on any failure. Sample outputs live in [`output/`](output).
+Flags: `--lang`, `--timestamps`, `--out` (default `./output` or `YT_CAPTIONS_OUT`), `--file/-f`. Output: `OK URL -> path` / `FAIL URL: reason`, exit 1 on any failure. [`examples/sample-transcript.md`](examples/sample-transcript.md) shows the file format, made from caption lines written for this repository.
+
+</details>
 
 ## Project layout
+
+<details>
+<summary>Folder tree</summary>
 
 ```
 video_intel/          fetch, ASR, frames, window, doctor, report, compare, validation
@@ -148,8 +192,11 @@ video_intel/schema/   analysis + compare JSON schemas
 youtube_transcript/   legacy CLI and shared caption helpers
 skills/video-analysis/  Claude skill (SKILL.md, lenses/, evals/)
 docs/                 design spec
+examples/             sample output from made-up captions
 tests/                offline test suite
 ```
+
+</details>
 
 ## Note on use
 
