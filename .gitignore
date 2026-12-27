@@ -21,3 +21,6 @@ __pycache__/
 
 # Local previews and build artifacts
 build/
+
+# Transcripts of other people's videos stay local (default --out of yt-captions-md)
+/output/
