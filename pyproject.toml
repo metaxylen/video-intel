@@ -7,7 +7,7 @@ name = "video-intel"
 version = "0.2.0"
 description = "Multi-platform video transcripts (captions or local mlx-whisper), frames and fact-checked HTML reports; ships the legacy yt-captions-md CLI"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "youtube-transcript-api>=0.6.2",
@@ -27,3 +27,8 @@ include = ["youtube_transcript*", "video_intel*"]
 
 [tool.setuptools.package-data]
 video_intel = ["schema/*.json"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+# Compact test stubs and small local lambdas are used on purpose.
+ignore = ["E701", "E731"]
