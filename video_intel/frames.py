@@ -16,6 +16,26 @@ from video_intel.validation import read_json
 from video_intel.window import focus_window
 
 
+def spread(times: list[float], limit: int) -> list[float]:
+    """Pick at most ``limit`` of the sorted ``times``, spread from the first to the last.
+
+    Taking the first ``limit`` candidates would cover only the opening of a long video.
+    """
+    if len(times) <= limit:
+        return times
+    if limit == 1:
+        return times[:1]
+    step = (times[-1] - times[0]) / (limit - 1)
+    remaining = list(times)
+    chosen = []
+    for index in range(limit):
+        target = times[0] + index * step
+        nearest = min(remaining, key=lambda t: abs(t - target))
+        remaining.remove(nearest)
+        chosen.append(nearest)
+    return sorted(chosen)
+
+
 def extract_frames(run_dir: Path, max_frames=24, every=None, keep_video=False, cookies=None):
     if type(max_frames) is not int or max_frames < 1:
         raise ValueError("--max-frames must be a positive integer")
@@ -55,37 +75,35 @@ def extract_frames(run_dir: Path, max_frames=24, every=None, keep_video=False, c
                 command += ["-to", str(window["end"])]
         command += ["-i", str(video), "-an", "-vf",
                     f"select='isnan(prev_selected_t)+gt(scene,0.3)+gte(t-prev_selected_t,{every})',scale=512:-2,showinfo",
-                    "-fps_mode", "vfr", "-frames:v", str(max_frames), "-threads", "1",
+                    "-fps_mode", "vfr", "-threads", "1",
                     "-q:v", "3", str(work / "frame-%06d.jpg")]
         try:
-            result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=600)
+            result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=1800)
         except FileNotFoundError as exc:
             raise VideoIntelError("UNAVAILABLE", "Frame extraction requires ffmpeg on PATH") from exc
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise VideoIntelError("UNAVAILABLE", "ffmpeg could not extract frames") from exc
         times = [float(t) + offset for t in re.findall(r"\bpts_time:([\d.eE+-]+)", result.stderr)]
-        images = sorted(work.glob("frame-*.jpg"))[:max_frames]
+        images = sorted(work.glob("frame-*.jpg"))
         if not images or len(times) < len(images):
             raise VideoIntelError("UNAVAILABLE", "ffmpeg returned no timestamped frames in the focus window")
+        candidates = {}
+        for image, t in zip(images, times):
+            if not math.isfinite(t) or t < 0 or (window and t < offset):
+                continue
+            t = round(t, 2)
+            if window and window["end"] is not None and t >= window["end"]:
+                continue
+            candidates.setdefault(t, image)
         records = []
         destination = work / "frames"
         if (run_dir / "frames").exists():
             shutil.copytree(run_dir / "frames", destination)
         else:
             destination.mkdir()
-        seen = set()
-        for image, t in zip(images, times):
-            if not math.isfinite(t) or t < 0 or (window and
-                    (t < offset or (window["end"] is not None and t >= window["end"]))):
-                continue
-            t = round(t, 2)
-            if window and window["end"] is not None and t >= window["end"]:
-                continue
+        for t in spread(sorted(candidates), max_frames):
             name = f"{t:07.2f}.jpg"
-            if name in seen:
-                continue
-            seen.add(name)
-            shutil.copyfile(image, destination / name)
+            shutil.copyfile(candidates[t], destination / name)
             records.append({"t": t, "path": f"frames/{name}"})
         if not records:
             raise VideoIntelError("UNAVAILABLE", "No frames inside the focus window")
