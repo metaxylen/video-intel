@@ -18,6 +18,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from youtube_transcript.languages import language_rank
 from youtube_transcript.markdown import CaptionSegment, build_markdown_document, merge_captions
 from youtube_transcript.urls import extract_video_id
 
@@ -100,49 +101,55 @@ def youtube_captions(video_id: str, languages: list[str]) -> dict:
             "model": None, "language": result.language, "segments": result.segments}
 
 
-def _language_rank(language, languages):
-    for index, preference in enumerate(languages):
-        if language == preference or language.startswith(preference + "-"):
-            return index
-    return len(languages)
+def _caption_candidates(info: dict, languages: list[str]):
+    """Yield (source, language, tracks): requested languages first, manual before automatic."""
+    manual = info.get("subtitles") or {}
+    automatic = info.get("automatic_captions") or {}
+    for preferred in (True, False):
+        for source, tracks in (("captions-manual", manual), ("captions-auto", automatic)):
+            matches = []
+            for language in tracks:
+                rank = language_rank(language, languages)
+                if (rank is not None) != preferred:
+                    continue
+                # Other automatic tracks are machine translations; keep only the original.
+                if (not preferred and source == "captions-auto"
+                        and not (language.endswith("-orig") or language == info.get("language"))):
+                    continue
+                matches.append((rank or (0, 0), language))
+            for _, language in sorted(matches, key=lambda match: match[0]):
+                yield source, language, tracks[language]
 
 
 def ydl_captions(info: dict, languages: list[str], cookies=None) -> dict | None:
-    """Try manual tracks before automatic ones, preferring requested languages."""
+    """Return the first usable VTT or srv3 track in preference order."""
     languages = languages or ([info["language"]] if info.get("language") else [])
     last_error = None
-    for key, source in (("subtitles", "captions-manual"), ("automatic_captions", "captions-auto")):
-        tracks = info.get(key) or {}
-        for language in sorted(tracks, key=lambda lang: _language_rank(lang, languages)):
-            if key == "automatic_captions" and not (
-                _language_rank(language, languages) < len(languages)
-                or language.endswith("-orig") or language == info.get("language")
-            ):
+    for source, language, tracks in _caption_candidates(info, languages):
+        formats = sorted(tracks, key=lambda f: {"vtt": 0, "srv3": 1}.get(f.get("ext"), 2))
+        for track in formats:
+            ext = track.get("ext")
+            if ext not in ("vtt", "srv3"):
                 continue
-            formats = sorted(tracks[language], key=lambda f: {"vtt": 0, "srv3": 1}.get(f.get("ext"), 2))
-            for track in formats:
-                ext = track.get("ext")
-                if ext not in ("vtt", "srv3"):
-                    continue
-                try:
-                    def read():
-                        if "data" in track:
-                            return track["data"]
-                        with _youtube_dl(ydl_options(cookies)) as ydl:
-                            # Keep extractor headers and opted-in cookies on subtitle requests.
-                            from yt_dlp.networking import Request
+            try:
+                def read():
+                    if "data" in track:
+                        return track["data"]
+                    with _youtube_dl(ydl_options(cookies)) as ydl:
+                        # Keep extractor headers and opted-in cookies on subtitle requests.
+                        from yt_dlp.networking import Request
 
-                            headers = dict(info.get("http_headers") or {})
-                            headers.update(track.get("http_headers") or {})
-                            with ydl.urlopen(Request(track["url"], headers=headers)) as response:
-                                return response.read().decode("utf-8-sig")
+                        headers = dict(info.get("http_headers") or {})
+                        headers.update(track.get("http_headers") or {})
+                        with ydl.urlopen(Request(track["url"], headers=headers)) as response:
+                            return response.read().decode("utf-8-sig")
 
-                    payload = with_retry(read, cookies=cookies)
-                    segments = (parse_vtt if ext == "vtt" else parse_srv3)(payload)
-                    if segments:
-                        return {"source": source, "model": None, "language": language, "segments": segments}
-                except Exception as exc:
-                    last_error = map_error(exc, cookies=cookies)
+                payload = with_retry(read, cookies=cookies)
+                segments = (parse_vtt if ext == "vtt" else parse_srv3)(payload)
+                if segments:
+                    return {"source": source, "model": None, "language": language, "segments": segments}
+            except Exception as exc:
+                last_error = map_error(exc, cookies=cookies)
     if last_error:
         raise last_error
     return None

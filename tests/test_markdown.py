@@ -36,3 +36,23 @@ class TestMergeCaptions(unittest.TestCase):
         ]
         text = merge_captions(segments)
         self.assertEqual(text, "same line")
+
+    def test_overlap_never_splits_a_word(self):
+        segments = [CaptionSegment(0.0, "We like apples"), CaptionSegment(1.0, "some more of them")]
+        self.assertEqual(merge_captions(segments), "We like apples some more of them")
+
+    def test_keeps_short_line_found_inside_an_earlier_word(self):
+        segments = [CaptionSegment(0.0, "Do you know"), CaptionSegment(1.0, "no")]
+        self.assertEqual(merge_captions(segments), "Do you know no")
+
+    def test_drops_repeated_words_regardless_of_case(self):
+        segments = [CaptionSegment(0.0, "we go To The"), CaptionSegment(1.0, "to the park")]
+        self.assertEqual(merge_captions(segments), "we go To The park")
+
+    def test_dash_at_a_pause_does_not_glue_words(self):
+        segments = [CaptionSegment(0.0, "you know\u2014"), CaptionSegment(1.0, "it works")]
+        self.assertEqual(merge_captions(segments), "you know\u2014 it works")
+
+    def test_joins_a_word_split_with_a_hyphen(self):
+        segments = [CaptionSegment(0.0, "an exam-"), CaptionSegment(1.0, "ple here")]
+        self.assertEqual(merge_captions(segments), "an example here")

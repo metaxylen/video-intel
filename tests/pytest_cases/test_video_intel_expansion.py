@@ -6,7 +6,6 @@ import hashlib
 import base64
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -182,7 +181,7 @@ def test_frames_build_names_and_cleanup(frame_run, keep):
     command = ffmpeg.call_args.args[0]
     vf = command[command.index('-vf')+1]
     assert 'gt(scene,0.3)' in vf and 'gte(t-prev_selected_t,5)' in vf and 'scale=512:-2' in vf
-    assert command[command.index('-frames:v')+1] == '3'
+    assert '-frames:v' not in command  # the cap is applied after the whole video was scanned
     assert command[command.index('-ss')+1] == '10'
     assert command[command.index('-to')+1] == '30'
     assert bool(list(frame_run.glob('.video-*/source.mp4'))) == keep
@@ -480,7 +479,7 @@ def test_asr_empty_without_frames_remains_a_failure(tmp_path):
 
 def test_frames_no_window_default_interval_and_lazy_metadata(frame_run):
     (frame_run/'transcript.json').unlink()
-    with patch.object(frames,'_youtube_dl',side_effect=mock_frame_download) as download, \
+    with patch.object(frames,'_youtube_dl',side_effect=mock_frame_download), \
             patch.object(frames.subprocess,'run',side_effect=mock_ffmpeg) as ffmpeg:
         records = frames.extract_frames(frame_run)
     command = ffmpeg.call_args.args[0]

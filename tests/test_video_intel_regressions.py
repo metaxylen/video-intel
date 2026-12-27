@@ -7,7 +7,6 @@ import json
 import os
 from optparse import OptParseError
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
