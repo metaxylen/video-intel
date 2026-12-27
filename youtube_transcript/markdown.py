@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -22,32 +23,29 @@ def _normalize_ws(text: str) -> str:
 
 
 def _dedupe_append(accumulated: str, new_text: str) -> str:
-    """Merge caption text while dropping common auto-caption overlaps."""
+    """Append caption text, dropping the words it repeats from the end of the paragraph.
+
+    Only whole words count: matching single characters or substrings would cut
+    words apart and silently drop short lines such as "no" or "so".
+    """
     new_text = _normalize_ws(new_text)
     if not new_text:
         return accumulated
     if not accumulated:
         return new_text
 
-    acc = accumulated
-    acc_lower = acc.lower()
-    new_lower = new_text.lower()
+    old_words = accumulated.split()
+    new_words = new_text.split()
+    old_keys = [word.casefold() for word in old_words]
+    new_keys = [word.casefold() for word in new_words]
+    for size in range(min(len(old_words), len(new_words)), 0, -1):
+        if old_keys[-size:] == new_keys[:size]:
+            return " ".join(old_words + new_words[size:])
 
-    if new_lower == acc_lower or new_lower in acc_lower:
-        return acc
-    if acc_lower in new_lower:
-        return new_text
-
-    # Rolling window: new line repeats the end of the previous chunk
-    max_overlap = min(len(acc), len(new_text), 80)
-    for size in range(max_overlap, 0, -1):
-        if acc[-size:].lower() == new_text[:size].lower():
-            rest = new_text[size:].lstrip()
-            return f"{acc} {rest}".strip() if rest else acc
-
-    if acc.endswith(("-", "—")):
-        return acc[:-1] + new_text
-    return f"{acc} {new_text}"
+    # A trailing hyphen after a letter is a word split across two cues.
+    if re.search(r"\w-$", accumulated):
+        return accumulated[:-1] + new_text
+    return f"{accumulated} {new_text}"
 
 
 def merge_captions(
