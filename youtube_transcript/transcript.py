@@ -16,6 +16,7 @@ from youtube_transcript_api import (
     YouTubeTranscriptApi,
 )
 
+from youtube_transcript.languages import language_rank
 from youtube_transcript.markdown import CaptionSegment, merge_captions
 
 
@@ -35,25 +36,16 @@ class FetchedTranscript:
     segments: list[dict] = field(default_factory=list)
 
 
-def _match_lang(language_code: str, lang: str) -> bool:
-    return language_code == lang or language_code.startswith(f"{lang}-")
-
-
 def _select_transcript(transcript_list, lang_prefs: Sequence[str]):
     """Prefer manual captions in lang order, then auto, then any available."""
     transcripts = list(transcript_list)
     manual = [t for t in transcripts if not t.is_generated]
     generated = [t for t in transcripts if t.is_generated]
 
-    if lang_prefs:
-        for lang in lang_prefs:
-            for t in manual:
-                if _match_lang(t.language_code, lang):
-                    return t
-        for lang in lang_prefs:
-            for t in generated:
-                if _match_lang(t.language_code, lang):
-                    return t
+    for group in (manual, generated):
+        matches = [t for t in group if language_rank(t.language_code, lang_prefs)]
+        if matches:
+            return min(matches, key=lambda t: language_rank(t.language_code, lang_prefs))
 
     if manual:
         return manual[0]
