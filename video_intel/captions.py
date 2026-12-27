@@ -21,6 +21,7 @@ class _PlainText(HTMLParser):
 def clean_text(text: str) -> str:
     parser = _PlainText()
     parser.feed(re.sub(r"<\d{2}:\d{2}(?::\d{2})?\.\d{3}>", "", text))
+    parser.close()  # flush text held back after a trailing "&"
     return " ".join("".join(parser.parts).split())
 
 
